@@ -1,0 +1,37 @@
+name: TGKit Retry
+on:
+  push:
+    branches: [main]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retry tgkit backend
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, urllib.parse, urllib.error, json, time, random
+          names=['L777W','L777D','L7722','L7767','L7712','L7701','L77PP','L7785','L7783','L77X7','L77A8','L77X8','L77X6','L778Z','L77K8','L776X','L77M8','L77V6','L77S8','L77A6']
+          base='https://telecrm.xyz/api/tgkit/resolve-username?username='
+          for attempt in range(1,9):
+            print('ATTEMPT',attempt,flush=True)
+            good=0
+            for u in names:
+              try:
+                req=urllib.request.Request(base+urllib.parse.quote(u),headers={'User-Agent':'Mozilla/5.0','Referer':'https://tgkit.io/username-checker/','Accept':'application/json'})
+                with urllib.request.urlopen(req,timeout=12) as r:
+                  body=r.read().decode('utf-8','replace')
+                  print('RES',u,r.status,body[:1000],flush=True)
+                  if r.status==200 and 'Upstream busy' not in body: good+=1
+              except urllib.error.HTTPError as e:
+                body=e.read().decode('utf-8','replace')
+                print('RES',u,e.code,body[:1000],flush=True)
+              except Exception as e:
+                print('ERR',u,repr(e),flush=True)
+              time.sleep(0.35)
+            if good:
+              print('SUCCESS_COUNT',good,flush=True)
+              break
+            time.sleep(3+attempt*2+random.random())
+          PY
