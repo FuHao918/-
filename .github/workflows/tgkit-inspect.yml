@@ -1,0 +1,30 @@
+name: TGKit Inspect
+on:
+  push:
+    branches: [main]
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect tgkit username checker implementation
+        shell: bash
+        run: |
+          python - <<'PY'
+          import requests,re
+          from urllib.parse import urljoin
+          u='https://tgkit.io/username-checker/'
+          h=requests.get(u,timeout=20,headers={'User-Agent':'Mozilla/5.0'}).text
+          print('HTML_LEN',len(h))
+          for m in re.finditer(r'(?i)(fetch\s*\([^\n]{0,300}|axios[^\n]{0,300}|/api/[A-Za-z0-9_/?=&.\-]+)',h):
+              print('INLINE',m.group(0)[:500])
+          srcs=re.findall(r'<script[^>]+src=["\']([^"\']+)',h,re.I)
+          print('SCRIPTS',srcs)
+          for s in srcs:
+              url=urljoin(u,s)
+              try:
+                  t=requests.get(url,timeout=20,headers={'User-Agent':'Mozilla/5.0'}).text
+                  print('SCRIPT',url,'LEN',len(t))
+                  for m in re.finditer(r'(?i)(fetch\s*\([^\n]{0,500}|axios[^\n]{0,500}|/api/[A-Za-z0-9_/?=&.\-]+)',t):
+                      print('MATCH',m.group(0)[:800])
+              except Exception as e: print('ERR',url,e)
+          PY
