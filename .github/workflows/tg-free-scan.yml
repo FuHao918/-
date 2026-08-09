@@ -1,0 +1,81 @@
+name: L77 Free Scan
+on:
+  push:
+    branches: [main]
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Scan candidates
+        shell: bash
+        run: |
+          python -m pip install --quiet requests
+          python - <<'PY'
+          import requests,re,itertools,string,time,json
+          beauty={'8':100,'7':98,'6':92,'9':86,'0':76,'5':69,'3':65,'2':62,'1':59,'4':35}
+          letters={'L':78,'X':74,'V':72,'A':70,'Z':68,'K':65,'M':64,'W':63,'S':62,'G':61,'Q':59,'R':58,'B':57,'C':55,'D':54,'E':53,'F':52,'H':51,'J':50,'N':49,'P':48,'T':47,'U':46,'Y':45,'I':44,'O':43}
+          def score(u):
+              s=u[1:].upper(); x,y=s[-2],s[-1]; sc=0
+              if s.isdigit():
+                  nums=list(map(int,s))
+                  if len(set(s))==1: sc+=30000
+                  maxrun=max(len(m.group(0)) for m in re.finditer(r'(.)\1*',s))
+                  if maxrun>=3: sc+=22000+maxrun*700
+                  if max(s.count(c) for c in set(s))>=3: sc+=18000
+                  a=nums[-3:]
+                  if a[1]-a[0]==a[2]-a[1] and abs(a[1]-a[0])==1: sc+=16000
+                  if s[0]==s[1] and s[2]==s[3] and s[0]!=s[2]: sc+=13500
+                  if s==s[::-1]: sc+=12000
+                  if x==y: sc+=9000
+                  if abs(int(x)-int(y))==1: sc+=7000
+                  sc+=beauty[x]*15+beauty[y]*17+4000
+              else:
+                  if x==y and x!='_': sc+=9000
+                  if x=='7' or y=='7': sc+=6000
+                  sc+=letters.get(x,beauty.get(x,0))*10+letters.get(y,beauty.get(y,0))*11+1000
+                  if '_' in (x,y): sc-=3500
+              return sc
+          alpha=list('0123456789')+list(string.ascii_uppercase)+['_']
+          cand=[]
+          for a,b in itertools.product(alpha, repeat=2):
+              u='L77'+a+b
+              if b=='_' or '__' in u: continue
+              cand.append(u)
+          cand=sorted(set(cand),key=lambda u:(score(u),u),reverse=True)
+          s=requests.Session(); s.headers.update({'User-Agent':'Mozilla/5.0'})
+          out=[]
+          # Check top candidates; stop after 15 strong likely-free names.
+          for idx,u in enumerate(cand[:120],1):
+              # Public Telegram resolver: 200 means occupied; 404 means no public owner.
+              tg_url=f'https://tgme.app/api/telegram/resolve/{u}'
+              try:
+                  r=s.get(tg_url,timeout=12,headers={'Accept':'application/json'})
+                  tg_code=r.status_code; tg_body=r.text[:200]
+              except Exception as e:
+                  tg_code=-1; tg_body=repr(e)[:200]
+              # Fragment collectible state.
+              try:
+                  fr=s.get('https://fragment.com/username/'+u.lower(),timeout=12,headers={'Accept':'application/json, text/javascript, */*; q=0.01','X-Requested-With':'XMLHttpRequest','X-Aj-Referer':f'https://fragment.com/?query={u}'})
+                  try: d=fr.json(); h=d.get('h','') if isinstance(d,dict) else ''
+                  except Exception: h=fr.text
+                  if 'tm-status-avail' in h: fst='PURCHASABLE'
+                  elif 'tm-status-taken' in h: fst='TAKEN'
+                  elif 'tm-status-unavail' in h: fst='SOLD_UNAVAILABLE'
+                  elif fr.status_code==200: fst='NO_COLLECTIBLE_LISTING'
+                  else: fst=f'HTTP_{fr.status_code}'
+              except Exception as e:
+                  fst='ERROR'
+              row={'u':u,'score':score(u),'tg_http':tg_code,'tg_sample':tg_body,'fragment':fst}
+              print('ROW',json.dumps(row,ensure_ascii=False),flush=True)
+              if tg_code==404 and fst=='NO_COLLECTIBLE_LISTING': out.append(row)
+              if len(out)>=15: break
+              if tg_code==429: time.sleep(2)
+              else: time.sleep(1.05)
+          print('LIKELY_FREE_BEGIN')
+          print(json.dumps(out,ensure_ascii=False,indent=2))
+          print('LIKELY_FREE_END')
+          PY
