@@ -1,0 +1,164 @@
+name: L77 Live Username Check
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check L77XX usernames live against Fragment
+        shell: bash
+        run: |
+          python -m pip install --quiet requests
+          python - <<'PY'
+          import requests, re, json, time, itertools, string
+
+          BASE='https://fragment.com/'
+          HEADERS={
+            'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            'X-Aj-Referer': f'{BASE}?query=L77',
+            'Accept':'application/json, text/javascript, */*; q=0.01',
+            'Accept-Language':'en-US,en;q=0.9',
+            'X-Requested-With':'XMLHttpRequest',
+            'Connection':'keep-alive',
+            'Sec-Fetch-Dest':'empty',
+            'Sec-Fetch-Mode':'cors',
+            'Sec-Fetch-Site':'same-origin',
+          }
+
+          # Human collectible-value heuristic for suffix XX; user's requested pattern logic:
+          # repeated runs > sequences > paired/symmetric > clean numeric > letters > underscore.
+          beauty={'8':95,'7':94,'6':90,'9':84,'0':74,'5':68,'3':64,'2':61,'1':58,'4':35}
+          letter_beauty={'L':75,'X':72,'V':70,'A':69,'Z':66,'K':64,'M':63,'W':62,'S':61,'G':60,'Q':58,'R':57,'B':56,'C':54,'D':53,'E':52,'F':51,'H':50,'J':49,'N':48,'P':47,'T':46,'U':45,'Y':44,'I':43,'O':42}
+
+          def score(u):
+              s=u[1:].upper()  # four chars after initial L; starts 77
+              x,y=s[-2],s[-1]
+              sc=0
+              digits=all(c.isdigit() for c in s)
+              # Entire 4-char numeric body pattern.
+              if digits:
+                  nums=list(map(int,s))
+                  if len(set(s))==1: sc += 20000                 # 7777
+                  # 3-of-a-kind contiguous / any triple
+                  maxrun=max(len(m.group(0)) for m in re.finditer(r'(.)\1*',s))
+                  if maxrun>=3: sc += 15000 + maxrun*500
+                  # any digit appearing >=3 times
+                  if max(s.count(c) for c in set(s))>=3: sc += 13000
+                  # last-three straight, e.g. 789/765
+                  last3=nums[-3:]
+                  if (last3[1]-last3[0]==last3[2]-last3[1] and abs(last3[1]-last3[0])==1): sc += 11500
+                  # pair-pair e.g. 7788 / 7766
+                  if s[0]==s[1] and s[2]==s[3] and s[0]!=s[2]: sc += 10000
+                  # ABBA / palindrome
+                  if s==s[::-1]: sc += 9200
+                  # one pair at suffix
+                  if x==y: sc += 7000
+                  # adjacent last two
+                  if abs(int(x)-int(y))==1: sc += 5600
+                  # culturally strong clean endings
+                  sc += beauty.get(x,0)*12 + beauty.get(y,0)*14
+                  sc += 3000
+              else:
+                  # mixed/letter patterns, still favor doubled letters and visual symmetry
+                  if x==y and x!='_': sc += 6500
+                  if x=='7' or y=='7': sc += 4200
+                  if x==y=='L': sc += 1400
+                  sc += letter_beauty.get(x,beauty.get(x,0))*8
+                  sc += letter_beauty.get(y,beauty.get(y,0))*9
+                  if '_' in (x,y): sc -= 2500
+                  sc += 1000
+              return sc
+
+          alphabet=list('0123456789')+list(string.ascii_uppercase)+['_']
+          cand=[]
+          for a,b in itertools.product(alphabet, repeat=2):
+              u='L77'+a+b
+              # Telegram: final underscore invalid; no consecutive underscore.
+              if b=='_' or '__' in u: continue
+              cand.append(u)
+          cand=sorted(set(cand), key=lambda u:(score(u),u), reverse=True)
+
+          sess=requests.Session()
+          free=[]; sale=[]; checked=[]; errors=[]
+
+          def frag(u):
+              url=BASE+'username/'+u.lower()
+              h=dict(HEADERS); h['X-Aj-Referer']=f'{BASE}?query={u}'
+              r=sess.get(url,headers=h,timeout=20)
+              ctype=r.headers.get('content-type','')
+              # Fragment AJAX normally returns JSON {h: html}; Cloudflare may return HTML.
+              try:
+                  data=r.json()
+              except Exception:
+                  txt=r.text[:500].lower()
+                  if 'cloudflare' in txt or r.status_code in (403,429,503):
+                      return 'BLOCKED', {'code':r.status_code,'ctype':ctype,'sample':r.text[:120]}
+                  return 'ERROR', {'code':r.status_code,'ctype':ctype,'sample':r.text[:120]}
+              if 'h' not in data:
+                  return 'AVAILABLE', {'code':r.status_code}
+              html=data.get('h','')
+              if 'tm-status-avail' in html:
+                  return 'FOR_SALE', {'code':r.status_code}
+              if 'tm-status-taken' in html:
+                  return 'TAKEN', {'code':r.status_code}
+              if 'tm-status-unavail' in html:
+                  # Includes sold/unavailable collectibles; not currently purchasable.
+                  return 'SOLD_UNAVAILABLE', {'code':r.status_code}
+              return 'UNKNOWN', {'code':r.status_code,'sample':html[:160]}
+
+          # First pass: strongest 350 aesthetics; extend automatically if needed.
+          for i,u in enumerate(cand):
+              try:
+                  st,meta=frag(u)
+              except Exception as e:
+                  st,meta='ERROR',{'error':repr(e)}
+              checked.append({'username':u,'score':score(u),'fragment':st})
+              if st=='AVAILABLE' and len(free)<10:
+                  free.append({'username':u,'score':score(u),'fragment':st})
+              elif st=='FOR_SALE' and len(sale)<10:
+                  sale.append({'username':u,'score':score(u),'fragment':st})
+              elif st in ('BLOCKED','ERROR'):
+                  errors.append({'username':u,'status':st,'meta':meta})
+              if i<25 or st in ('AVAILABLE','FOR_SALE','BLOCKED','ERROR'):
+                  print('CHECK',u,score(u),st,meta,flush=True)
+              if st=='BLOCKED' and len(errors)>=3:
+                  print('FRAGMENT_BLOCKED_ABORT',json.dumps(errors[:3],ensure_ascii=False),flush=True)
+                  break
+              if len(free)>=10 and len(sale)>=10:
+                  break
+              time.sleep(0.12)
+
+          # Cross-check free candidates with a live Telegram username validity API.
+          def tgapi(u):
+              url=f'https://tgapi.mohammadalian.ir/v1/usernames/{u}/validity'
+              try:
+                  r=requests.get(url,timeout=20,headers={'User-Agent':'Mozilla/5.0'})
+                  try: return {'code':r.status_code,'json':r.json()}
+                  except Exception: return {'code':r.status_code,'text':r.text[:300]}
+              except Exception as e: return {'error':repr(e)}
+
+          for item in free:
+              item['telegram_api']=tgapi(item['username'])
+              time.sleep(0.1)
+          for item in sale:
+              item['telegram_api']=tgapi(item['username'])
+              time.sleep(0.1)
+
+          out={
+            'free':free,
+            'for_sale':sale,
+            'counts':{'checked':len(checked),'free':len(free),'for_sale':len(sale)},
+            'top_checked':checked[:100],
+            'errors':errors[:10]
+          }
+          print('L77_RESULT_BEGIN')
+          print(json.dumps(out,ensure_ascii=False,indent=2))
+          print('L77_RESULT_END')
+          PY
