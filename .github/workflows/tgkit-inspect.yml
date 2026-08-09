@@ -1,30 +1,43 @@
-name: TGKit Inspect
+name: TGKit Verify
 on:
   push:
     branches: [main]
 jobs:
-  inspect:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect tgkit username checker implementation
+      - name: Verify candidates through TGKit Telegram resolver
         shell: bash
         run: |
           python - <<'PY'
-          import requests,re
-          from urllib.parse import urljoin
-          u='https://tgkit.io/username-checker/'
-          h=requests.get(u,timeout=20,headers={'User-Agent':'Mozilla/5.0'}).text
-          print('HTML_LEN',len(h))
-          for m in re.finditer(r'(?i)(fetch\s*\([^\n]{0,300}|axios[^\n]{0,300}|/api/[A-Za-z0-9_/?=&.\-]+)',h):
-              print('INLINE',m.group(0)[:500])
-          srcs=re.findall(r'<script[^>]+src=["\']([^"\']+)',h,re.I)
-          print('SCRIPTS',srcs)
-          for s in srcs:
-              url=urljoin(u,s)
+          import requests,re,json
+          from urllib.parse import urljoin, quote
+          page='https://tgkit.io/username-checker/'
+          s=requests.Session(); s.headers.update({'User-Agent':'Mozilla/5.0'})
+          h=s.get(page,timeout=20).text
+          # Extract API_BASE from page JS. Fall back to same origin if empty/relative.
+          pats=[r'(?:const|let|var)\s+API_BASE\s*=\s*["\']([^"\']*)',r'API_BASE\s*:\s*["\']([^"\']*)']
+          base=None
+          for p in pats:
+              m=re.search(p,h)
+              if m: base=m.group(1); break
+          print('API_BASE_RAW',repr(base))
+          if base is None:
+              # Print nearby source for diagnostics
+              i=h.find('API_BASE')
+              print('API_BASE_CONTEXT',h[max(0,i-500):i+800])
+              base='https://tgkit.io'
+          elif base.startswith('/'):
+              base=urljoin(page,base)
+          elif base=='':
+              base='https://tgkit.io'
+          print('API_BASE',base)
+          names=['L777W','L777D','L7722','L7767','L7712','L7701','L77PP','L7785','L7783','L77X7']
+          for name in names:
+              url=f"{base}/api/tgkit/resolve-username?username={quote(name)}"
               try:
-                  t=requests.get(url,timeout=20,headers={'User-Agent':'Mozilla/5.0'}).text
-                  print('SCRIPT',url,'LEN',len(t))
-                  for m in re.finditer(r'(?i)(fetch\s*\([^\n]{0,500}|axios[^\n]{0,500}|/api/[A-Za-z0-9_/?=&.\-]+)',t):
-                      print('MATCH',m.group(0)[:800])
-              except Exception as e: print('ERR',url,e)
+                  r=s.get(url,timeout=25,headers={'Referer':page,'Accept':'application/json'})
+                  print('VERIFY',name,'HTTP',r.status_code,'BODY',r.text[:1200])
+              except Exception as e:
+                  print('VERIFY',name,'ERROR',repr(e))
           PY
